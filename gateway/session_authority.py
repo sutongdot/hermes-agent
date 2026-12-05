@@ -307,6 +307,13 @@ class SessionAuthority:
         self._require_admission_open()
         if sid not in self.sessions:
             self.sessions[sid] = LiveSession(source, route)
+        elif (getattr(source, 'bug_route', None)
+              and self.sessions[sid].source is not None
+              and not getattr(self.sessions[sid].source, 'bug_route', None)):
+            # A route restored from its persisted entry cannot recreate the wire-invisible bug key;
+            # the admission that carries it adopts the live source so the claim's route preflight
+            # (which recomputes the key from live.source) still names this session.
+            self.sessions[sid].source.bug_route = source.bug_route
         self.name_lane(route, sid, source)
         return SessionRef(self.profile_id, sid)
 

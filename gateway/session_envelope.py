@@ -238,6 +238,12 @@ def _snapshot_native(runner, event, provenance, fresh_roles=False, encoded_sourc
                 'route': runner.session_store._generate_session_key(event.source),
                 'event': deepcopy({name: getattr(event, name) for name in _EVENT_FIELDS}),
                 'timestamp': event.timestamp.isoformat()}
+    # Bug-scoped routing is stamped from the plugin-set source before the source is serialized
+    # (bug_route itself stays wire-invisible). Persist it beside the envelope: execution and
+    # restart recovery rebuild the source from this payload, and a recomputed route that no
+    # longer names the same session is refused as admission_conflict.
+    if bug_route := getattr(event.source, 'bug_route', None):
+        envelope['bug_route'] = str(bug_route)
     if event.source.platform.value == 'webhook':
         from gateway.platforms.webhook_delivery import route_digest, snapshot_destination
         adapter = runner._adapter_for_source(event.source)
@@ -292,6 +298,10 @@ def restore_native_source(payload, runner=None):
     envelope = payload['native_text_v1']
     source = SessionSource.from_dict(envelope['source'])
     source.is_bot = envelope['source']['is_bot']
+    # Restore the plugin's bug-scoped route (wire-invisible in the source layout): a replayed or
+    # recovered admission must recompute the same session key it was stamped with.
+    if bug_route := envelope.get('bug_route'):
+        source.bug_route = str(bug_route)
     # Private descriptor requests a fresh check, never supplies the verdict.
     source.role_authorized = envelope.get('reauthorize') == 'roles'
     if 'provenance' in envelope:
