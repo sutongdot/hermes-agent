@@ -965,9 +965,31 @@ class GatewayInboundMixin(
             event=event, command=command, title=f"/{command}", detail=detail, execute=_execute,
         )
 
+    @staticmethod
+    def _bug_shared_reset_guard(session_key: str, args: str = "") -> Optional[str]:
+        """Bug 路由的会话被多个聊天共用：/new 会清空所有人的上下文，默认拦截。
+
+        只有显式 ``/new --force`` 才允许重置；非 bug 会话返回 None，行为与原来一致。
+        """
+        parts = str(session_key or "").split(":")
+        if not (len(parts) >= 4 and parts[0] == "agent" and parts[2] == "bug"):
+            return None
+        if "--force" in (args or "").split():
+            return None
+        bug_id = parts[3]
+        return (
+            f"⚠️ 本会话按 Bug {bug_id} 共享（私聊/群聊同一会话），/new 会清空所有入口的上下文，已拦截。\n"
+            "如确需重开，请发送 `/new --force`。\n"
+            f"⚠️ This conversation is shared by bug {bug_id}; /new was blocked. "
+            "Send `/new --force` to reset it anyway."
+        )
+
     async def _hm_cmd_new(self, event, source, _quick_key):
         if await asyncio.to_thread(self._is_telegram_topic_root_lobby, source):
             return True, self._telegram_topic_root_new_message()
+        _bug_guard = self._bug_shared_reset_guard(_quick_key, event.get_command_args())
+        if _bug_guard is not None:
+            return True, _bug_guard
         # A plugin turn waiting before its agent exists leaves the chat idle here, so /new asks
         # first: the person's command still ends that turn's wait for background work at once.
         from gateway.run_plugin_injection import person_input_joined_turn

@@ -291,6 +291,10 @@ class GatewaySessionCommandsMixin:
         event.accept_interrupt()  # past admission and slash access: the adapter may cancel the turn
         source = event.source
         session_key = self._session_key_for_source(source)
+        # Bug 路由的会话由所有入口共用：未经 --force 不允许重置，否则一个人 /new 就清空所有人的上下文。
+        _bug_guard = self._bug_shared_reset_guard(session_key, event.get_command_args())
+        if _bug_guard is not None:
+            return EphemeralReply(_bug_guard)
         await self._hm_stop_owner_turn(session_key)  # idle and confirmed resets too (N53)
         self._invalidate_session_run_generation(session_key, reason="session_reset")
         # Evict the running-agent slot now that the generation is bumped: the in-flight run's own
@@ -336,7 +340,9 @@ class GatewaySessionCommandsMixin:
             new_entry = await self.async_session_store.get_or_create_session(source, force_new=True)
             default_header = t("gateway.reset.header_new")
         header = await asyncio.to_thread(self._telegram_topic_new_header, source) or default_header
-        _title_arg = event.get_command_args().strip()
+        _title_arg = " ".join(
+            arg for arg in event.get_command_args().split() if arg != "--force"
+        ).strip()
         if _title_arg and self.persistence is not None and new_entry:
             header = await self._reset_titled_header(header, new_entry.session_id, _title_arg)
         # Telegram DM topic lane: rebind (chat_id, thread_id) → session_id so the next message uses
