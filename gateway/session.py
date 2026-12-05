@@ -108,6 +108,11 @@ class SessionSource:
     # (gateway/session_detached.py). It replaces the chat's key, so nothing keyed by route reaches
     # the chat's current conversation, and delivery goes nowhere.
     detached_route: Optional[str] = field(default=None, repr=False, compare=False)
+    # Wire-INVISIBLE: route this conversation by an external business key (e.g. a zentao bug id)
+    # instead of its chat. An ingress plugin (pre_gateway_dispatch) sets it; ``chat_id`` stays on
+    # the source, so replies still go back to the chat that spoke, while every chat naming the same
+    # key shares ONE session. Unset by default: no behavior change unless a plugin opts in.
+    bug_route: Optional[str] = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         # Mirror scope_id/guild_id onto each other (scope_id wins) so readers of EITHER agree.
@@ -733,6 +738,10 @@ def build_session_key(
     """
     if detached := detached_route_of(source):
         return detached
+    # Bug-scoped routing (opt-in, set by an ingress plugin): every chat naming the same bug shares
+    # one agent session; the source's chat_id still decides where the reply is delivered.
+    if bug_route := getattr(source, "bug_route", None):
+        return f"{_session_key_namespace(profile)}:bug:{bug_route}"
     is_dm = source.chat_type == "dm"
     chat_id = source.chat_id
     if is_dm and source.platform == Platform.WHATSAPP:
