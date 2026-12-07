@@ -273,8 +273,12 @@ class SessionRecoveryMixin:
         (pre-workspace) Slack key fallback lives here: exact-key lookup, claimed once per process;
         ``migrated_legacy`` tells the caller to rewrite the peer row to the scoped key."""
         legacy_key = self._legacy_slack_session_key(source)
+        # Bug-scoped keys are global, never a chat's peer fallback: adopting the chat's latest row
+        # would merge a different Bug into this conversation (one bug, one session).
+        bug_scoped = ":bug:" in str(session_key) or bool(getattr(source, "bug_route", None))
         recovered = self._find_gateway_session_row(
-            session_key=session_key, source=source, allow_peer_fallback=legacy_key is None,
+            session_key=session_key, source=source,
+            allow_peer_fallback=legacy_key is None and not bug_scoped,
             raise_on_lookup_error=raise_on_lookup_error)
         migrated_legacy = False
         if not recovered and legacy_key and self._claim_legacy_slack_key(legacy_key):

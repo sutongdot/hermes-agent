@@ -990,6 +990,17 @@ class SessionStore(
             with inflight_lock:
                 self._inflight_sessions.pop(session_key, None)
 
+    def _bug_route_shares_session(self, session_key: str, session_id: str) -> bool:
+        """True when another *bug* route already names *session_id* (stale peer-fallback adoption)."""
+        if ":bug:" not in str(session_key):
+            return False
+        with self._lock:
+            self._ensure_loaded_locked()
+            return any(
+                key != session_key and ":bug:" in key and entry.session_id == session_id
+                for key, entry in self._entries.items()
+            )
+
     def _get_or_create_session_impl(
         self, source: SessionSource, force_new: bool = False, touch_activity: bool = True,
     ) -> SessionEntry:
@@ -1005,6 +1016,18 @@ class SessionStore(
         with self._lock:
             self._ensure_loaded_locked()
             observed = self._entries.get(session_key)
+        # A bug route that already names another bug route's conversation is a stale peer-fallback
+        # adoption (one chat, two bug keys, one row): start a fresh conversation for THIS bug and
+        # leave the other bug's transcript with its own key.
+        if observed is not None and self._bug_route_shares_session(session_key, observed.session_id):
+            logger.warning(
+                "gateway.session: bug route %r reuses session %s of another bug route; "
+                "starting a fresh session", session_key, observed.session_id)
+            with self._lock:
+                if self._entries.get(session_key) is observed:
+                    self._entries.pop(session_key, None)
+            observed = None
+            force_new = True
         # Phase 1b (no lock): compression tip + stale check + explicit suspension.
         checks = None
         if not force_new and observed is not None:
